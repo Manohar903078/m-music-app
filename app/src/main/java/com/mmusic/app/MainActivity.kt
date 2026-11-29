@@ -38,7 +38,7 @@ class MainActivity : Activity() {
         setContentView(webView)
 
         startPlaybackService()
-        webView.loadUrl("https://mmusicofficial.blogspot.com")
+        webView.loadUrl("https://wave-music-9zbc.onrender.com/")
     }
 
     private fun startPlaybackService() {
