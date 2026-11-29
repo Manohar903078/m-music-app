@@ -1,29 +1,33 @@
 package com.mmusic.app
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
-import org.json.JSONObject
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+
+    private var currentTitle: String = "M Music"
+    private var currentArtist: String = "Unknown Artist"
+    private var currentArtUrl: String = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,62 +38,59 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
-            addJavascriptInterface(MusicBridge(), "Android")
+            addJavascriptInterface(NativePlayerBridge(), "Android")
         }
         setContentView(webView)
 
-        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val future = MediaController.Builder(this, token).buildAsync()
-        future.addListener({
-            controller = future.get()
-        }, MoreExecutors.directExecutor())
+        startPlaybackService()
+        connectMediaController()
 
-        webView.loadUrl("https://mmusicofficial.blogspot.com/?m=1")
+        // మీ Blogger వెబ్‌సైట్ URL ఇక్కడ పెట్టండి
+        webView.loadUrl("https://mmusicofficial.blogspot.com")
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (::webView.isInitialized && webView.canGoBack()) {
-                webView.goBack()
-                return true
-            } else {
-                moveTaskToBack(true)
-                return true
+    private fun startPlaybackService() {
+        val serviceIntent = Intent(this, PlaybackService::class.java)
+        ContextCompat.startForegroundService(this, serviceIntent)
+    }
+
+    private fun connectMediaController() {
+        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
+        controllerFuture?.addListener({
+            mediaController = try {
+                controllerFuture?.get()
+            } catch (_: Exception) {
+                null
             }
-        }
-        return super.onKeyDown(keyCode, event)
+        }, MoreExecutors.directExecutor())
     }
 
-    inner class MusicBridge {
+    inner class NativePlayerBridge {
 
         @JavascriptInterface
-        fun version(): Int = 1
-
-        @JavascriptInterface
-        fun play(url: String, title: String, artist: String, art: String) {
+        fun play(audioUrl: String, title: String, artist: String, artUrl: String) {
+            if (audioUrl.isBlank()) return
             runOnUiThread {
-                val intent = Intent(this@MainActivity, PlaybackService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(intent)
-                } else {
-                    startService(intent)
-                }
+                startPlaybackService()
+                currentTitle = title.ifBlank { "M Music" }
+                currentArtist = artist.ifBlank { "Unknown Artist" }
+                currentArtUrl = artUrl
 
                 val metadata = MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
+                    .setTitle(currentTitle)
+                    .setArtist(currentArtist)
                     .build()
 
-                val item = MediaItem.Builder()
-                    .setUri(url)
+                val mediaItem = MediaItem.Builder()
+                    .setUri(audioUrl.trim())
                     .setMediaMetadata(metadata)
                     .build()
 
-                controller?.apply {
-                    setMediaItem(item)
+                mediaController?.apply {
+                    setMediaItem(mediaItem)
                     prepare()
                     play()
                 }
@@ -99,42 +100,46 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun pause() {
             runOnUiThread {
-                controller?.pause()
+                mediaController?.pause()
             }
         }
 
         @JavascriptInterface
         fun resume() {
             runOnUiThread {
-                controller?.play()
+                mediaController?.play()
             }
         }
 
         @JavascriptInterface
-        fun seek(ms: Long) {
+        fun seek(positionMs: Long) {
             runOnUiThread {
-                controller?.seekTo(ms)
+                mediaController?.seekTo(positionMs.coerceAtLeast(0L))
             }
         }
 
         @JavascriptInterface
         fun state(): String {
-            val c = controller ?: return """{"playing":false,"pos":0,"dur":0,"ended":false}"""
-            val playing = c.isPlaying
-            val pos = c.currentPosition.coerceAtLeast(0L)
-            val dur = if (c.duration > 0) c.duration else 0L
-            val ended = c.playbackState == Player.STATE_ENDED
-            return JSONObject().apply {
-                put("playing", playing)
-                put("pos", pos)
-                put("dur", dur)
-                put("ended", ended)
-            }.toString()
+            val ctrl = mediaController ?: return """{"playing":false,"positionMs":0,"durationMs":0}"""
+            val playing = ctrl.isPlaying
+            val pos = ctrl.currentPosition.coerceAtLeast(0L)
+            val dur = if (ctrl.duration > 0) ctrl.duration else 0L
+            val safeTitle = currentTitle.replace("\"", "\\\"")
+            val safeArtist = currentArtist.replace("\"", "\\\"")
+            return """{"playing":$playing,"positionMs":$pos,"durationMs":$dur,"title":"$safeTitle","artist":"$safeArtist"}"""
+        }
+    }
+
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        controller?.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onDestroy()
     }
 }
