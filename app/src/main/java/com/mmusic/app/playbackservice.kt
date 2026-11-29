@@ -1,52 +1,54 @@
 package com.mmusic.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.Intent
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import android.os.Build
+import android.os.IBinder
 
-class PlaybackService : MediaSessionService() {
-
-    private var player: ExoPlayer? = null
-    private var mediaSession: MediaSession? = null
+class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
-        val exoPlayer = ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-
-        player = exoPlayer
-        mediaSession = MediaSession.Builder(this, exoPlayer).build()
+        createNotificationChannel()
+        startForeground(101, buildNotification())
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(101, buildNotification())
+        return START_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) {
-            stopSelf()
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "m_music_playback",
+                "M Music Playback",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
         }
     }
 
-    override fun onDestroy() {
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
+    private fun buildNotification(): Notification {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, "m_music_playback")
+                .setContentTitle("M Music")
+                .setContentText("Background playback active")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("M Music")
+                .setContentText("Background playback active")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .build()
         }
-        player = null
-        super.onDestroy()
     }
 }
