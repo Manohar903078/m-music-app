@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -59,7 +57,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun buildNotification(): Notification {
-        return NotificationCompat.Builder(this, "mmusic_playback")
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, "mmusic_playback")
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+
+        return builder
             .setContentTitle("M Music")
             .setContentText("Playing music in background")
             .setSmallIcon(android.R.drawable.ic_media_play)
