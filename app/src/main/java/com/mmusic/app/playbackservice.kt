@@ -56,11 +56,11 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun buildNotification(): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, "mmusic_playback")
         } else {
-            @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
 
