@@ -1,136 +1,80 @@
 package com.mmusic.app
 
-import android.annotation.SuppressLint
-import android.content.ComponentName
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
-import android.os.Bundle
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
-import org.json.JSONObject
+import android.os.Build
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
 
-class MainActivity : AppCompatActivity() {
+class PlaybackService : MediaSessionService() {
 
-    private lateinit var webView: WebView
-    private var controller: MediaController? = null
+    private var player: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
 
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
 
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
-            webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(MusicBridge(), "Android")
-        }
-        setContentView(webView)
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
 
-        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val future = MediaController.Builder(this, token).buildAsync()
-        future.addListener({
-            controller = future.get()
-        }, MoreExecutors.directExecutor())
+        val exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(attrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
 
-        // మీ Blogger URL
-        webView.loadUrl("https://mmusicofficial.blogspot.com/?m=1")
+        player = exo
+        mediaSession = MediaSession.Builder(this, exo).build()
 
-        // Back button నొక్కినప్పుడు యాప్ క్లోజ్ అవ్వకుండా పేజీ/వ్యూ వెనక్కి వెళ్లేలా
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    // యాప్ మూసేయకుండా బ్యాక్‌గ్రౌండ్‌లో మ్యూజిక్ కొనసాగేలా
-                    moveTaskToBack(true)
-                }
-            }
-        })
+        val notification = buildNotification()
+        startForeground(1001, notification)
     }
 
-    inner class MusicBridge {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
 
-        @JavascriptInterface
-        fun version(): Int = 1
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
-        @JavascriptInterface
-        fun play(url: String, title: String, artist: String, art: String) {
-            runOnUiThread {
-                val intent = Intent(this@MainActivity, PlaybackService::class.java)
-                ContextCompat.startForegroundService(this@MainActivity, intent)
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "mmusic_playback",
+                "M Music Playback",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
 
-                val metadata = MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
-                    .build()
-
-                val item = MediaItem.Builder()
-                    .setUri(url)
-                    .setMediaMetadata(metadata)
-                    .build()
-
-                controller?.apply {
-                    setMediaItem(item)
-                    prepare()
-                    play()
-                }
-            }
+    private fun buildNotification(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, "mmusic_playback")
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
         }
 
-        @JavascriptInterface
-        fun pause() {
-            runOnUiThread {
-                controller?.pause()
-            }
-        }
-
-        @JavascriptInterface
-        fun resume() {
-            runOnUiThread {
-                controller?.play()
-            }
-        }
-
-        @JavascriptInterface
-        fun seek(ms: Long) {
-            runOnUiThread {
-                controller?.seekTo(ms)
-            }
-        }
-
-        @JavascriptInterface
-        fun state(): String {
-            val c = controller ?: return """{"playing":false,"pos":0,"dur":0,"ended":false}"""
-            val playing = c.isPlaying
-            val pos = c.currentPosition.coerceAtLeast(0L)
-            val dur = if (c.duration > 0) c.duration else 0L
-            val ended = c.playbackState == Player.STATE_ENDED
-            return JSONObject().apply {
-                put("playing", playing)
-                put("pos", pos)
-                put("dur", dur)
-                put("ended", ended)
-            }.toString()
-        }
+        return builder
+            .setContentTitle("M Music")
+            .setContentText("Playing music in background")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
     }
 
     override fun onDestroy() {
-        controller?.release()
+        mediaSession?.release()
+        player?.release()
         super.onDestroy()
     }
 }
