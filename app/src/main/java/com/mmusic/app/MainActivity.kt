@@ -47,8 +47,8 @@ class MainActivity : AppCompatActivity() {
             controller = future.get()
         }, MoreExecutors.directExecutor())
 
-        // మీ Blogger URL ఇక్కడ పెట్టండి
-        webView.loadUrl("https://mmusicofficial.blogspot.com/")
+        // మీ Blogger URL
+        webView.loadUrl("https://mmusicofficial.blogspot.com/?m=1")
 
         // Back button నొక్కినప్పుడు యాప్ క్లోజ్ అవ్వకుండా పేజీ/వ్యూ వెనక్కి వెళ్లేలా
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class MusicBridge {
+
         @JavascriptInterface
         fun version(): Int = 1
 
@@ -77,6 +78,7 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(title)
                     .setArtist(artist)
                     .build()
+
                 val item = MediaItem.Builder()
                     .setUri(url)
                     .setMediaMetadata(metadata)
@@ -92,17 +94,23 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun pause() {
-            runOnUiThread { controller?.pause() }
+            runOnUiThread {
+                controller?.pause()
+            }
         }
 
         @JavascriptInterface
         fun resume() {
-            runOnUiThread { controller?.play() }
+            runOnUiThread {
+                controller?.play()
+            }
         }
 
         @JavascriptInterface
         fun seek(ms: Long) {
-            runOnUiThread { controller?.seekTo(ms) }
+            runOnUiThread {
+                controller?.seekTo(ms)
+            }
         }
 
         @JavascriptInterface
