@@ -1,29 +1,22 @@
 package com.mmusic.app
 
 import android.annotation.SuppressLint
-import android.content.ComponentName
+import android.app.Activity
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var webView: WebView
-    private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var mediaController: MediaController? = null
+    private var mediaPlayer: MediaPlayer? = null
 
     private var currentTitle: String = "M Music"
     private var currentArtist: String = "Unknown Artist"
@@ -45,27 +38,33 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
 
         startPlaybackService()
-        connectMediaController()
-
-        // మీ Blogger వెబ్‌సైట్ URL ఇక్కడ పెట్టండి
         webView.loadUrl("https://mmusicofficial.blogspot.com")
     }
 
     private fun startPlaybackService() {
-        val serviceIntent = Intent(this, PlaybackService::class.java)
-        ContextCompat.startForegroundService(this, serviceIntent)
+        try {
+            val intent = Intent(this, PlaybackService::class.java)
+            ContextCompat.startForegroundService(this, intent)
+        } catch (_: Exception) {
+        }
     }
 
-    private fun connectMediaController() {
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture?.addListener({
-            mediaController = try {
-                controllerFuture?.get()
-            } catch (_: Exception) {
-                null
+    private fun playDirectAudio(audioUrl: String) {
+        try {
+            mediaPlayer?.release()
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(audioUrl.trim())
+                setOnPreparedListener { it.start() }
+                prepareAsync()
             }
-        }, MoreExecutors.directExecutor())
+        } catch (_: Exception) {
+        }
     }
 
     inner class NativePlayerBridge {
@@ -78,68 +77,70 @@ class MainActivity : AppCompatActivity() {
                 currentTitle = title.ifBlank { "M Music" }
                 currentArtist = artist.ifBlank { "Unknown Artist" }
                 currentArtUrl = artUrl
-
-                val metadata = MediaMetadata.Builder()
-                    .setTitle(currentTitle)
-                    .setArtist(currentArtist)
-                    .build()
-
-                val mediaItem = MediaItem.Builder()
-                    .setUri(audioUrl.trim())
-                    .setMediaMetadata(metadata)
-                    .build()
-
-                mediaController?.apply {
-                    setMediaItem(mediaItem)
-                    prepare()
-                    play()
-                }
+                playDirectAudio(audioUrl)
             }
         }
 
         @JavascriptInterface
         fun pause() {
             runOnUiThread {
-                mediaController?.pause()
+                try {
+                    if (mediaPlayer?.isPlaying == true) {
+                        mediaPlayer?.pause()
+                    }
+                } catch (_: Exception) {
+                }
             }
         }
 
         @JavascriptInterface
         fun resume() {
             runOnUiThread {
-                mediaController?.play()
+                try {
+                    mediaPlayer?.start()
+                } catch (_: Exception) {
+                }
             }
         }
 
         @JavascriptInterface
         fun seek(positionMs: Long) {
             runOnUiThread {
-                mediaController?.seekTo(positionMs.coerceAtLeast(0L))
+                try {
+                    mediaPlayer?.seekTo(positionMs.coerceAtLeast(0L).toInt())
+                } catch (_: Exception) {
+                }
             }
         }
 
         @JavascriptInterface
         fun state(): String {
-            val ctrl = mediaController ?: return """{"playing":false,"positionMs":0,"durationMs":0}"""
-            val playing = ctrl.isPlaying
-            val pos = ctrl.currentPosition.coerceAtLeast(0L)
-            val dur = if (ctrl.duration > 0) ctrl.duration else 0L
+            val mp = mediaPlayer ?: return """{"playing":false,"positionMs":0,"durationMs":0}"""
+            val playing = try { mp.isPlaying } catch (_: Exception) { false }
+            val pos = try { mp.currentPosition.coerceAtLeast(0) } catch (_: Exception) { 0 }
+            val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
             val safeTitle = currentTitle.replace("\"", "\\\"")
             val safeArtist = currentArtist.replace("\"", "\\\"")
             return """{"playing":$playing,"positionMs":$pos,"durationMs":$dur,"title":"$safeTitle","artist":"$safeArtist"}"""
         }
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
         } else {
+            @Suppress("DEPRECATION")
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        try {
+            mediaPlayer?.release()
+            mediaPlayer = null
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 }
